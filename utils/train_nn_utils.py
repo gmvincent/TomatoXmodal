@@ -52,7 +52,7 @@ def train_model(
         
         # Update metrics
         if train_metrics is not None:
-            train_metrics.update(output, labels)
+            train_metrics.update(output.detach(), labels)
         else:
             running_correct += (preds == labels).sum().item()
 
@@ -116,7 +116,7 @@ def test_model(
             
             # Update metrics
             if test_metrics is not None:
-                test_metrics.update(output, labels)
+                test_metrics.update(output.detach(), labels)
             else:
                 running_correct += (preds == labels).sum().item()
                           
