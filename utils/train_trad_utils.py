@@ -58,7 +58,7 @@ def test_model(
     epoch,
     test_metrics=None,
     return_preds=False,
-    task="val",
+    mode="val",
 ):
 
     X_test, y_test = [], []
@@ -92,7 +92,7 @@ def test_model(
         metrics_dict = test_metrics.compute()
         epoch_acc = metrics_dict["Accuracy"].item()
         
-    if ((epoch >= args.epochs - 1) or (epoch % args.print_freq == 0)) and (task == "val"):
+    if ((epoch >= args.epochs - 1) or (epoch % args.print_freq == 0)) and (mode == "val"):
         print("\nVal Accuracy: %.5f" % (epoch_acc))
 
 
