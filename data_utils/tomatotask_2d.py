@@ -112,6 +112,12 @@ class TomatoTask2D(torch.utils.data.Dataset):
         # TODO: set up other task and multi-task get_label()
         return int(os.path.basename(self.img_files[idx]).split("_")[1].lstrip("T"))
     
+    def get_plant_id(self, idx: int) -> int:
+            return int(os.path.basename(self.img_files[idx]).split("_")[0].rstrip("X"))
+        
+    def get_dai(self, idx: int) -> int:
+        return int(os.path.basename(self.img_files[idx]).split("_")[2].lstrip("DAI"))    
+
     def _load_image(self, img_name: str) -> np.ndarray:
         img_path = os.path.join(self.path, img_name)
         
