@@ -77,7 +77,7 @@ def _build_classification_metrics(num_classes):
         "MCC": torchmetrics.MatthewsCorrCoef(num_classes=num_classes, task="multiclass"),
         # probability-quality metrics (require logits or log-probs, NOT argmax labels)
         "NLL": MulticlassNLL(),
-        "Brier": MulticlassBrier(num_classes=num_classes),
+        #"Brier": MulticlassBrier(num_classes=num_classes),
         "ECE": torchmetrics.CalibrationError(num_classes=num_classes, task="multiclass", n_bins=10, norm="l1"),
         #"PredictionTime": PredictionTime(),
     }
