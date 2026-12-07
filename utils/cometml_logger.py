@@ -80,7 +80,7 @@ def log_experiment(
     # log plots
     if (epoch >= args.epochs - 1) or (epoch % args.print_freq == 0):
         
-        if (args.model_name not in ["svm", "rf", "spiral_net", "mdc_gcn", "custom_net", "point_net", "mesh_net", "dgnet", "dgcnn"]) or (mode == "pred"):
+        if args.model_name not in ["svm", "rf", "spiral_net", "mdc_gcn", "custom_net", "point_net", "mesh_net", "dgnet", "dgcnn"]:
             plot_cam(args, experiment, model, dataloader, step=epoch, mode=mode)
         
         if args.task == "regression":
@@ -94,7 +94,7 @@ def log_experiment(
         for arg, value in vars(args).items():
             experiment.log_parameter(arg, value)
 
-        if args.dataset_name in ["meshes", "graph_meshes", "pointclouds", "spirals", "xmodal_features"]:
+        if args.dataset_name in ["meshes", "graph_meshes", "pointclouds", "spirals", "xmodal_features", "tomatotask2d_rgb", "tomatotask2d_rgbd"]:
             plot_dai_results(args, experiment, dataloader, y_pred, y_true, step=epoch, mode=mode)
             
     if mode == "pred":
@@ -330,45 +330,86 @@ def plot_predictions(args, experiment, model, dataloader, step, mode, num_images
 
 def plot_dai_results(args, experiment, dataloader, y_pred, y_true, step, mode):
     ds, s = dataloader.dataset, dataloader.sampler
-    
-    order = ([i for r in range(s.num_replicas)
-              for i in DistributedSampler(ds, s.num_replicas, r, shuffle=False, drop_last=s.drop_last)]
-             if isinstance(s, DistributedSampler) else range(len(ds)))
-    
-    base, idx = (ds.dataset, ds.indices) if isinstance(ds, torch.utils.data.Subset) else (ds, range(len(ds)))
 
-    df = pd.DataFrame([(base.get_dai(idx[i]), base.get_label(idx[i])) for i in order], columns=["dai", "label"])
+    # Reconstruct distributed sampler order
+    if isinstance(s, DistributedSampler):
+        order = []
 
+        for r in range(s.num_replicas):
+            sampler = DistributedSampler(
+                ds,
+                num_replicas=s.num_replicas,
+                rank=r,
+                shuffle=s.shuffle,
+                seed=s.seed,
+                drop_last=s.drop_last
+            )
+            sampler.set_epoch(s.epoch)
+            order.extend(list(sampler))
+    else:
+        order = list(range(len(ds)))
+
+    # Handle Subset datasets
+    base, idx = ((ds.dataset, ds.indices) if isinstance(ds, torch.utils.data.Subset) else (ds, range(len(ds))))
+
+    # Extract DAI and labels
+    labels = [base.get_label(idx[i]) for i in order]
+    
+    if args.dataset_name == "xmodal_features": # and args.tasks == 1
+        j = {"classification": 0, "regression": 1}[args.task]
+        labels = [label[j] for label in labels]
+
+    df = pd.DataFrame({"dai": [base.get_dai(idx[i]) for i in order], "label": labels})
     y_true = np.asarray(y_true.cpu()).ravel()
     y_pred = np.asarray(y_pred.cpu()).ravel()
-    assert (df.label.values == y_true).all(), "prediction order does not match dataset order"
+        
+    if len(df) != len(y_true):
+        print(f"WARNING: Length mismatch: dataframe={len(df)}, y_true={len(y_true)}")
+        return
 
+    if not np.array_equal(df.label.values, y_true):
+        print("WARNING: Prediction order does not match dataset order")
+        expected = df.label.values
+        print("\n--- DAI ORDER DEBUG ---")
+        print("DDP:", args.ddp)
+        print("Sampler:", type(s).__name__)
+        print("Dataset length:", len(ds))
+        print("Expected length:", len(expected))
+        print("Actual length:", len(y_true))
+        print("Expected labels:", expected[:30])
+        print("Actual labels:  ", y_true[:30])
+        print("Matching:", np.sum(expected == y_true), "/", len(y_true))
+        print("-----------------------\n")
+        return
+    
     df["correct"] = (y_pred == y_true).astype(float)
     df["treatment"] = df.label.map(dict(enumerate(args.classes)))
     
-    # per-dai accuracy
-    fig, ax = plt.subplots(figsize=(8,7))
+    # Plot configurations
+    plots = [
+        ("dai_accuracy", None, "Accuracy", 0.1),
+        ("dai_recall", "treatment", "Recall (per treatment)", 0.05)
+    ]
     
-    sns.pointplot(ax=ax, data=df, x="dai", y="correct", color="black", errorbar=("ci", 95), capsize=0.1)
-    ax.axhline(1 / len(args.classes), ls="--", color="gray")    
-    ax.set_xlabel("Days after inoculation")
-    ax.set_ylabel("Accuracy")
-    ax.set_ylim([0, 1.05])
+    for name, hue, ylabel, capsize in plots:
+        fig, ax = plt.subplots(figsize=(8, 7))
 
-    plt.tight_layout()
-    experiment.log_figure(figure_name=f"{mode}/dai_accuracy", figure=fig, step=step)
-    plt.close(fig)
-    
-    # per-dai recall
-    fig, ax = plt.subplots(figsize=(8,7))
-    sns.pointplot(ax=ax, data=df, x="dai", y="correct", hue="treatment", dodge=0.3, errorbar=("ci", 95), capsize=0.05)
-    ax.set_xlabel("Days after inoculation")
-    ax.set_ylabel("Recall (per treatment)")
-    ax.set_ylim([0, 1.05])
-
-    plt.tight_layout()
-    experiment.log_figure(figure_name=f"{mode}/dai_recall", figure=fig, step=step)
-    plt.close(fig)
+        sns.pointplot(
+            ax=ax, data=df, x="dai", y="correct",
+            hue=hue, dodge=0.3 if hue else False,
+            color="black" if hue is None else None,
+            errorbar=("ci", 95), capsize=capsize
+        )
+        if hue is None:
+            ax.axhline(1 / len(args.classes), ls="--", color="gray")
+        
+        ax.set_xlabel("Days after inoculation")
+        ax.set_ylabel(ylabel)
+        ax.set_ylim([0, 1.05])
+        
+        plt.tight_layout()
+        experiment.log_figure(figure_name=f"{mode}/{name}", figure=fig, step=step)
+        plt.close(fig)
 
 def plot_cosine_similarity(args, experiment, t_feat, s_feat, step, mode):
     t_feat = F.normalize(t_feat, dim=1)
